@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<title>Организм: оригинальные научные движки</title>
+<style>
+body{margin:0;background:#0B0D10;color:#E6E8EB;font-family:Segoe UI,Arial,sans-serif}
+.top{display:flex;align-items:center;gap:14px;padding:12px 20px;background:#12161B;border-bottom:1px solid #1F2630;flex-wrap:wrap}
+h1{font-size:18px;margin:0;font-weight:600}
+.pill{font-size:13px;padding:4px 10px;border-radius:999px;background:#1B2430;color:#7FB08F}
+.pill.off{color:#D99B43}
+button{background:#1B2430;color:#E6E8EB;border:1px solid #2C3746;border-radius:8px;padding:8px 16px;font-size:14px;cursor:pointer}
+button.power{background:#241D14;color:#D99B43;border-color:#5A4220;font-weight:600;min-width:110px}
+label{font-size:13px;color:#C3CAD4;display:flex;align-items:center;gap:6px}
+.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;padding:16px 20px}
+.card{background:#12161B;border:1px solid #1F2630;border-radius:12px;padding:14px 16px}
+.card h2{font-size:15px;margin:0 0 4px;color:#E6E8EB}
+.src{font-size:11.5px;color:#8B95A5;margin-bottom:10px;word-break:break-all}
+.kv{display:grid;grid-template-columns:auto 1fr;gap:3px 14px;font-size:13px}
+.kv div:nth-child(odd){color:#8B95A5}
+.tasks{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
+.task{font-size:12px;padding:3px 8px;border-radius:6px;background:#1B2430}
+.task.hit{background:#1E3A2A;color:#9FD8B0}
+img{width:220px;height:220px;image-rendering:pixelated;border-radius:8px;background:#090B0E;float:right;margin-left:12px}
+.note{padding:0 20px 16px;color:#8B95A5;font-size:12px}
+</style>
+</head>
+<body>
+<div class="top">
+  <h1>Организм и эксперименты</h1>
+  <span id="status" class="pill">Подключение...</span>
+  <button id="power" class="power">Пауза</button>
+  <label><input type="checkbox" id="auto" checked> Автопауза при переключении вкладки</label>
+  <span id="tick" style="font-size:12px;color:#8B95A5"></span>
+</div>
+<div class="grid">
+  <div class="card"><h2>Avida C++ (devosoft/avida)</h2><div class="src" id="av_src"></div><div class="kv" id="av"></div><div class="tasks" id="av_tasks"></div></div>
+  <div class="card"><h2>Aevol 9.4.0 C++</h2><div class="src" id="ae_src"></div><div class="kv" id="ae"></div></div>
+  <div class="card"><h2>FlowLenia (JAX/Equinox)</h2><div class="src" id="fl_src"></div><img id="fl_img" alt="FlowLenia"><div class="kv" id="fl"></div></div>
+  <div class="card"><h2>pymdp (Active Inference)</h2><div class="src" id="pm_src"></div><div class="kv" id="pm"></div></div>
+</div>
+<div class="note">Все показатели ниже считаются оригинальными движками: бинарники Avida и Aevol 9.4.0 в WSL Ubuntu-24.04, FlowLenia и pymdp из D:/FARULEV/ArtificialLife. Пауза останавливает и внутренний мир, и дочерние процессы движков.</div>
+<script>
+let paused=false, autoOn=true, autoPaused=false;
+const $=id=>document.getElementById(id);
+function fmt(v){if(v===null||v===undefined)return '...';if(typeof v==='number'){if(!Number.isInteger(v)){return Math.abs(v)<1e-3&&v!==0?v.toExponential(3):v.toFixed(4).replace(/0+$/,'').replace(/\.$/,'');}return String(v);}if(Array.isArray(v))return v.map(fmt).join(', ');return String(v);}
+function kv(el,pairs){el.innerHTML=pairs.map(p=>'<div>'+p[0]+'</div><div>'+fmt(p[1])+'</div>').join('');}
+async function post(path,body){const r=await fetch(path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body||{})});return r.json();}
+async function setPaused(p,by){await post('/api/organism/pause',{paused:p,by:by||'button'});await refresh();}
+$('power').onclick=()=>{autoPaused=false;setPaused(!paused,'button');};
+$('auto').onchange=async()=>{autoOn=$('auto').checked;await post('/api/organism/autopause',{enabled:autoOn});};
+document.addEventListener('visibilitychange',()=>{
+  if(!autoOn)return;
+  if(document.hidden){if(!paused){autoPaused=true;setPaused(true,'autopause');}}
+  else if(autoPaused){autoPaused=false;setPaused(false,'autopause');}
+});
+async function refresh(){
+  try{
+    const st=await (await fetch('/api/organism/state',{cache:'no-store'})).json();
+    paused=!!st.paused; autoOn=st.autopause!==false; $('auto').checked=autoOn;
+    $('power').textContent=paused?'Вкл':'Пауза';
+    $('status').textContent=paused?('Пауза'+(st.paused_by==='autopause'?' (автопауза)':'')):'Работает';
+    $('status').className='pill'+(paused?' off':'');
+    const m=st.metrics||{}; $('tick').textContent='Тик внутреннего мира: '+(m.tick!==undefined?m.tick:'');
+    const e=(st.original_engines)||{};
+    const av=e.avida||{},ae=e.aevol||{},fl=e.flowlenia||{},pm=e.pymdp||{};
+    $('av_src').textContent=(av.binary||'')+' | '+(av.running?'процесс работает':'процесс остановлен')+(av.suspended?', приостановлен':'');
+    kv($('av'),[['Обновление (update)',av.update],['Поколение',av.generation],['Организмов',av.organisms],['Генотипов',av.genotypes],['Средняя приспособленность (fitness)',av.fitness],['Длина генома',av.genome_length],['Время генерации (gestation)',av.gestation_time],['Доминантный генотип',av.dominant_genotype],['Генотипов в сохранённой популяции',av.saved_population_genotypes]]);
+    const t=av.tasks||{};$('av_tasks').innerHTML=Object.keys(t).map(k=>'<div class="task'+(t[k]>0?' hit':'')+'">'+k+': '+t[k]+'</div>').join('');
+    $('ae_src').textContent=(ae.binary||'')+' | '+(ae.running?'процесс работает':'процесс остановлен')+(ae.suspended?', приостановлен':'');
+    kv($('ae'),[['Поколение',ae.generation],['Размер популяции',ae.pop_size],['Лучшая приспособленность',ae.best_fitness],['Метаболическая ошибка',ae.metabolic_error],['Длина хромосомы (ДНК)',ae.genome_length],['Кодирующих РНК',ae.nb_coding_rnas],['Функциональных генов',ae.nb_functional_genes],['Некодирующих РНК',ae.nb_non_coding_rnas],['Доля кодирующей ДНК',ae.coding_ratio],['Средняя длина генома',ae.mean_genome_length]]);
+    $('fl_src').textContent=(fl.source||'')+' | JAX '+(fl.jax||'')+', Equinox '+(fl.equinox||'')+', '+(fl.device||'');
+    kv($('fl'),[['Статус',fl.status],['Шагов',fl.steps],['Сетка',fl.grid],['Масса (сохраняется)',fl.mass],['Масса в начале',fl.mass_initial],['Пространственная энтропия',fl.spatial_entropy],['Занятая доля',fl.occupied_fraction]]);
+    $('pm_src').textContent=(pm.source||'')+' | '+(pm.model||'');
+    kv($('pm'),[['Статус',pm.status],['Шагов',pm.steps],['Наблюдение',pm.observation],['Действие',pm.action],['Убеждение о положении',pm.belief],['Энтропия убеждения',pm.belief_entropy],['Апостериор политик',pm.policy_posterior],['Ожидаемая свободная энергия (лучшая политика)',pm.expected_free_energy],['Попаданий в награду',pm.reward_hits]]);
+    $('fl_img').src='/api/organism/flowlenia.png?t='+Date.now();
+  }catch(err){$('status').textContent='Нет связи с сервисом';}
+}
+refresh(); setInterval(refresh,1500);
+</script>
+</body>
+</html>

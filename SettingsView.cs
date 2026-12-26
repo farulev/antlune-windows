@@ -1,7 +1,9 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.IO;
 using System.Net;
+using System.Security.Principal;
 using System.Text;
 using System.Threading.Tasks;
 using System.Windows;
@@ -11,119 +13,204 @@ using Dict = System.Collections.Generic.Dictionary<string, object>;
 namespace TerhonNative {
 public sealed class SettingsView : ScrollViewer {
     const string BaseUrl = "http://127.0.0.1:18477";
+    const string AdminTaskName = "AntluneAdminStartup";
     public event Action<int> OpenPageRequested;
 
     readonly TextBlock adminStatus;
-    readonly TextBlock swarmStatus;
+    readonly Button admBtn;
     readonly TextBlock noteText;
 
+    readonly ComboBox langBox;
+    readonly TextBlock langHint;
+
     public SettingsView() {
-        Background = Ui.B("#101419");
+        Background = Ui.B("#0B0D10");
         VerticalScrollBarVisibility = ScrollBarVisibility.Auto;
 
-        var root = new StackPanel { Margin = new Thickness(24, 20, 24, 24), MaxWidth = 860 };
-        var title = Ui.Text("Настройки Antlune", 18, "#FFFFFF");
+        var root = new StackPanel { Margin = new Thickness(28, 22, 28, 28), MaxWidth = 680 };
+        var title = Ui.Text("Настройки", 20, "#E6E8EB");
         title.FontWeight = FontWeights.SemiBold;
-        title.Margin = new Thickness(0, 0, 0, 14);
+        title.Margin = new Thickness(0, 0, 0, 16);
         root.Children.Add(title);
 
-        // Card 1: Admin & System
+        // Card 1: System Language (single clean control, auto-assigns per-agent neural voices)
+        var cLang = new StackPanel();
+        var langTitle = Ui.Text("Язык системы", 14, "#E6E8EB");
+        langTitle.FontWeight = FontWeights.SemiBold;
+        cLang.Children.Add(langTitle);
+
+        langBox = new ComboBox { Height = 36, Width = 240, HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 10, 0, 0) };
+        langBox.Items.Add(new ComboBoxItem { Content = "Русский", Tag = "ru" });
+        langBox.Items.Add(new ComboBoxItem { Content = "English", Tag = "en" });
+        langBox.Items.Add(new ComboBoxItem { Content = "한국어", Tag = "ko" });
+
+        string curLang = VoiceCatalog.GetLanguage();
+        langBox.SelectedIndex = curLang == "en" ? 1 : curLang == "ko" ? 2 : 0;
+
+        langHint = Ui.Text(HintForLanguage(curLang), 12.5, "#8B95A5");
+        langHint.TextWrapping = TextWrapping.Wrap;
+        langHint.Margin = new Thickness(0, 8, 0, 0);
+
+        langBox.SelectionChanged += (s, e) => {
+            var item = langBox.SelectedItem as ComboBoxItem;
+            string code = item != null && item.Tag != null ? item.Tag.ToString() : "ru";
+            VoiceCatalog.SetLanguage(code);
+            langHint.Text = HintForLanguage(code);
+        };
+
+        cLang.Children.Add(langBox);
+        cLang.Children.Add(langHint);
+        root.Children.Add(Card(cLang));
+
+        // Card 2: System Permissions (single auto-hiding Admin button)
         var c1 = new StackPanel();
-        var c1Title = Ui.Text("Права и система", 14, "#8EE8CD"); c1Title.FontWeight = FontWeights.SemiBold;
-        adminStatus = Ui.Text("Проверка прав…", 13, "#E6EDF3"); adminStatus.Margin = new Thickness(0, 6, 0, 8);
-        var admBtn = Ui.Btn("🛡 Запустить агент с правами администратора", async (s, e) => await ElevateAsync());
-        admBtn.Padding = new Thickness(12, 7, 12, 7); admBtn.HorizontalAlignment = HorizontalAlignment.Left;
-        noteText = Ui.Text("", 12, "#F5C97B"); noteText.Margin = new Thickness(0, 6, 0, 0);
-        c1.Children.Add(c1Title); c1.Children.Add(adminStatus); c1.Children.Add(admBtn); c1.Children.Add(noteText);
+        var c1Title = Ui.Text("Права системы", 14, "#E6E8EB");
+        c1Title.FontWeight = FontWeights.SemiBold;
+        adminStatus = Ui.Text("Проверка прав...", 13, "#8B95A5");
+        adminStatus.Margin = new Thickness(0, 6, 0, 0);
+        adminStatus.TextWrapping = TextWrapping.Wrap;
+
+        admBtn = Ui.Btn("Включить права администратора", async (s, e) => await ElevateOnceAsync());
+        admBtn.Padding = new Thickness(14, 8, 14, 8);
+        admBtn.Margin = new Thickness(0, 12, 0, 0);
+        admBtn.HorizontalAlignment = HorizontalAlignment.Left;
+        admBtn.Background = Ui.B("#241D14");
+        admBtn.Foreground = Ui.B("#D99B43");
+        admBtn.BorderBrush = Ui.B("#5A4220");
+        admBtn.Visibility = Visibility.Collapsed;
+
+        noteText = Ui.Text("", 12, "#D99B43");
+        noteText.Margin = new Thickness(0, 8, 0, 0);
+        noteText.Visibility = Visibility.Collapsed;
+
+        c1.Children.Add(c1Title);
+        c1.Children.Add(adminStatus);
+        c1.Children.Add(admBtn);
+        c1.Children.Add(noteText);
         root.Children.Add(Card(c1));
 
-        // Card 2: API Swarm
-        var c2 = new StackPanel();
-        var c2Title = Ui.Text("Архитектура: ПК + Рой API + Edge AI (старый VPS отключён, готово к eGPU)", 14, "#8EE8CD"); c2Title.FontWeight = FontWeights.SemiBold;
-        swarmStatus = Ui.Text("Проверка роя…", 13, "#E6EDF3"); swarmStatus.TextWrapping = TextWrapping.Wrap; swarmStatus.Margin = new Thickness(0, 6, 0, 8);
-        var refBtn = Ui.Btn("Обновить статус", async (s, e) => await RefreshAsync());
-        refBtn.Padding = new Thickness(10, 5, 10, 5); refBtn.HorizontalAlignment = HorizontalAlignment.Left;
-        c2.Children.Add(c2Title); c2.Children.Add(swarmStatus); c2.Children.Add(refBtn);
-        root.Children.Add(Card(c2));
+        // Card 3: About & Creator attribution
+        var cAbout = new StackPanel();
+        var cAboutTitle = Ui.Text("О приложении", 14, "#E6E8EB");
+        cAboutTitle.FontWeight = FontWeights.SemiBold;
+        var cAboutDesc = Ui.Text("Antlune - платформа цифровой жизни, коннектомов и мультиагентного ИИ.", 13, "#8B95A5");
+        cAboutDesc.Margin = new Thickness(0, 6, 0, 0);
+        cAboutDesc.TextWrapping = TextWrapping.Wrap;
 
-        // Card 3: Direct access to all preserved modules
-        var c3 = new StackPanel();
-        var c3Title = Ui.Text("Все модули напрямую (100% функций)", 14, "#8EE8CD"); c3Title.FontWeight = FontWeights.SemiBold;
-        var c3Sub = Ui.Text("Все инструменты доступны прямо в чате Antlune через «+», а здесь их можно открыть отдельным экраном:", 12, "#9AA8B6");
-        c3Sub.Margin = new Thickness(0, 4, 0, 10);
-        var grid = new WrapPanel();
-        AddModBtn(grid, "🧬 Единый Организм (6+2 ALife)", 13);
-        AddModBtn(grid, "⚡ Edge Offline AI", 14);
-        AddModBtn(grid, "📁 Менеджер файлов", 0);
-        AddModBtn(grid, "💬 OpenAI Workspace", 1);
-        AddModBtn(grid, "🧩 Модули (Изображения, Видео, Музыка, Торренты)", 2);
-        AddModBtn(grid, "✈ Telegram", 3);
-        AddModBtn(grid, "📱 WhatsApp", 4);
-        AddModBtn(grid, "🤖 Telegram Агенты", 5);
-        AddModBtn(grid, "🤖 WhatsApp Агенты", 6);
-        AddModBtn(grid, "📊 Бенчмарк моделей", 7);
-        AddModBtn(grid, "📋 Доска агентов", 8);
-        AddModBtn(grid, "⏰ Создать рутину (Планировщик)", 9);
-        c3.Children.Add(c3Title); c3.Children.Add(c3Sub); c3.Children.Add(grid);
-        root.Children.Add(Card(c3));
+        var cCreator = Ui.Text("Создатель: Rodion Farulev (FARULEV)", 13.5, "#D99B43");
+        cCreator.FontWeight = FontWeights.SemiBold;
+        cCreator.Margin = new Thickness(0, 10, 0, 0);
+
+        var siteBtn = Ui.Btn("farulev.com", (s, e) => { try { Ui.Shell("https://farulev.com"); } catch { } });
+        siteBtn.Padding = new Thickness(12, 5, 12, 5);
+        siteBtn.Margin = new Thickness(0, 10, 0, 0);
+        siteBtn.HorizontalAlignment = HorizontalAlignment.Left;
+        siteBtn.Background = Ui.B("#161B22");
+        siteBtn.Foreground = Ui.B("#C3CAD4");
+        siteBtn.BorderBrush = Ui.B("#2A3340");
+
+        cAbout.Children.Add(cAboutTitle);
+        cAbout.Children.Add(cAboutDesc);
+        cAbout.Children.Add(cCreator);
+        cAbout.Children.Add(siteBtn);
+        root.Children.Add(Card(cAbout));
 
         Content = root;
         Loaded += async (s, e) => await RefreshAsync();
     }
 
+    static string HintForLanguage(string code) {
+        if (code == "en") return "Automatically assigns unique neural voices to each agent (10 English offline voices).";
+        if (code == "ko") return "각 에이전트에 고유한 신경망 음성을 자동으로 배정합니다 (한국어 음성 2종).";
+        return "Автоматически подбирает уникальный нейросетевой голос для каждого агента (10 русских офлайн-голосов).";
+    }
+
     Border Card(UIElement child) {
         return new Border {
-            Child = child, Background = Ui.B("#151C24"), BorderBrush = Ui.B("#242E38"),
+            Child = child, Background = Ui.B("#12161B"), BorderBrush = Ui.B("#1F2630"),
             BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(12),
-            Padding = new Thickness(16, 14, 16, 14), Margin = new Thickness(0, 0, 0, 14)
+            Padding = new Thickness(18, 16, 18, 16), Margin = new Thickness(0, 0, 0, 14)
         };
     }
 
-    void AddModBtn(WrapPanel wrap, string label, int pageIndex) {
-        var b = Ui.Btn(label, (s, e) => { if (OpenPageRequested != null) OpenPageRequested(pageIndex); });
-        b.Padding = new Thickness(12, 7, 12, 7);
-        b.Margin = new Thickness(0, 0, 8, 8);
-        wrap.Children.Add(b);
+    static bool IsProcessElevated() {
+        try {
+            using (var id = WindowsIdentity.GetCurrent()) {
+                return new WindowsPrincipal(id).IsInRole(WindowsBuiltInRole.Administrator);
+            }
+        } catch { return false; }
     }
 
-    async Task ElevateAsync() {
+    static bool HasAdminStartupTask() {
         try {
-            var res = await Task.Run(() => {
-                var req = (HttpWebRequest)WebRequest.Create(BaseUrl + "/api/elevate");
-                req.Proxy = null; req.Method = "POST"; req.ContentType = "application/json"; req.ContentLength = 2;
-                using (var s = req.GetRequestStream()) s.Write(Encoding.UTF8.GetBytes("{}"), 0, 2);
-                using (var resp = (HttpWebResponse)req.GetResponse())
-                using (var sr = new StreamReader(resp.GetResponseStream(), Encoding.UTF8))
-                    return Bridge.Json().Deserialize<Dict>(sr.ReadToEnd());
+            var psi = new ProcessStartInfo("schtasks.exe", "/query /tn \"" + AdminTaskName + "\"") {
+                UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true
+            };
+            using (var p = Process.Start(psi)) {
+                p.WaitForExit(2000);
+                return p.ExitCode == 0;
+            }
+        } catch { return false; }
+    }
+
+    async Task ElevateOnceAsync() {
+        noteText.Visibility = Visibility.Visible;
+        noteText.Text = "Настраиваю автоматический запуск с правами администратора...";
+        try {
+            string exe = Process.GetCurrentProcess().MainModule.FileName;
+            await Task.Run(() => {
+                try {
+                    var psi = new ProcessStartInfo("schtasks.exe",
+                        "/create /tn \"" + AdminTaskName + "\" /tr \"\\\"" + exe + "\\\"\" /sc onlogon /rl highest /f") {
+                        UseShellExecute = true, Verb = "runas", WindowStyle = ProcessWindowStyle.Hidden
+                    };
+                    using (var p = Process.Start(psi)) {
+                        if (p != null) p.WaitForExit(15000);
+                    }
+                } catch { }
             });
-            noteText.Text = Bridge.Str(res, "message");
-            await Task.Delay(1500);
+
+            try {
+                await Task.Run(() => {
+                    var req = (HttpWebRequest)WebRequest.Create(BaseUrl + "/api/elevate");
+                    req.Proxy = null; req.Method = "POST"; req.ContentType = "application/json"; req.ContentLength = 2; req.Timeout = 4000;
+                    using (var s = req.GetRequestStream()) s.Write(Encoding.UTF8.GetBytes("{}"), 0, 2);
+                    using (var resp = (HttpWebResponse)req.GetResponse()) { }
+                });
+            } catch { }
+
+            await Task.Delay(800);
             await RefreshAsync();
-        } catch (Exception ex) { noteText.Text = "Ошибка: " + ex.Message; }
+        } catch (Exception ex) {
+            noteText.Text = "Не удалось выдать права: " + ex.Message;
+        }
     }
 
     async Task RefreshAsync() {
+        bool procAdmin = IsProcessElevated();
+        bool taskReady = await Task.Run(() => HasAdminStartupTask());
+        bool svcAdmin = false;
         try {
             var h = await Task.Run(() => {
                 var req = (HttpWebRequest)WebRequest.Create(BaseUrl + "/health");
-                req.Proxy = null; req.Timeout = 5000;
+                req.Proxy = null; req.Timeout = 2500;
                 using (var resp = (HttpWebResponse)req.GetResponse())
                 using (var sr = new StreamReader(resp.GetResponseStream(), Encoding.UTF8))
                     return Bridge.Json().Deserialize<Dict>(sr.ReadToEnd());
             });
-            bool adm = h != null && h.ContainsKey("is_admin") && Convert.ToBoolean(h["is_admin"]);
-            adminStatus.Text = adm ? "🛡 Агент запущен с правами Администратора (полный доступ к PowerShell и системе)." : "Стандартные права (команды Администратора запрашивают UAC; нажмите кнопку ниже для постоянного режима Админа).";
-            var sw = h != null && h.ContainsKey("swarm") ? h["swarm"] as Dict : null;
-            if (sw != null && sw.ContainsKey("ok") && Convert.ToBoolean(sw["ok"])) {
-                var provs = sw.ContainsKey("active_providers") ? sw["active_providers"] as System.Collections.ArrayList : null;
-                var list = new List<string>();
-                if (provs != null) foreach (object p in provs) list.Add(Convert.ToString(p));
-                swarmStatus.Text = "● Рой активен: " + String.Join(", ", list.ToArray()) + " (" + Bridge.Str(sw, "total_keys") + " ключей).\nАвтовыбор модели по умолчанию: Автоматически (с автоэскалацией при сбое).";
-            } else {
-                swarmStatus.Text = "Рой API офлайн — используется локальная модель Qwen.";
-            }
-        } catch (Exception ex) {
-            adminStatus.Text = "Сервис Antlune (:18477) не отвечает: " + ex.Message;
+            svcAdmin = h != null && h.ContainsKey("is_admin") && Convert.ToBoolean(h["is_admin"]);
+        } catch { }
+
+        bool ready = procAdmin || svcAdmin || taskReady;
+        if (ready) {
+            adminStatus.Text = "Права администратора активны. Автозапуск настроен, повторная настройка не требуется.";
+            adminStatus.Foreground = Ui.B("#7FB08F");
+            admBtn.Visibility = Visibility.Collapsed;
+            noteText.Visibility = Visibility.Collapsed;
+        } else {
+            adminStatus.Text = "Нажмите один раз, чтобы Antlune автоматически получал права администратора при входе в систему.";
+            adminStatus.Foreground = Ui.B("#8B95A5");
+            admBtn.Visibility = Visibility.Visible;
         }
     }
 }
